@@ -24,7 +24,7 @@ export default function Sidebar() {
           <Zap size={22} />
         </div>
         <span className="hidden lg:block text-lg font-bold bg-gradient-to-r from-forge-accent-light to-purple-400 bg-clip-text text-transparent">
-          FocusForge
+          Discipline Engine
         </span>
       </div>
 

@@ -1,4 +1,4 @@
-/* ─── FocusForge Gamification Engine ─────────────────────────────
+/* ─── Discipline Engine Gamification Engine ─────────────────────────────
    Pure functions — no side-effects, easy to unit-test and tweak.
    ────────────────────────────────────────────────────────────── */
 

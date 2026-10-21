@@ -1,4 +1,4 @@
-# FocusForge 🔥
+# Discipline Engine 🔥
 
 **Gamified productivity tracker with AI coaching** — a clickable prototype for stakeholder demos.
 

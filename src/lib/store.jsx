@@ -2,12 +2,12 @@ import { createContext, useContext, useReducer, useEffect, useCallback, useRef }
 import { generateMockData, generateQuests, APPS } from './mockData';
 import { calcXP, focusMultiplier, levelFromTotalXP, xpToNext } from './gamification';
 
-const STORAGE_KEY = 'focusforge_state';
+const STORAGE_KEY = 'discipline_engine_state';
 
 // ── Initial state ────────────────────────────────────────────
 function getInitialState() {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const stored = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('focusforge_state');
     if (stored) {
       const parsed = JSON.parse(stored);
       // Re-generate quests from stored day data
