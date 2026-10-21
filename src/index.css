@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+/* ─── FocusForge Design System ─────────────────────────────── */
+@theme {
+  --color-forge-bg: #0b0f1a;
+  --color-forge-surface: #131825;
+  --color-forge-surface-2: #1a2035;
+  --color-forge-border: #252d44;
+  --color-forge-text: #e2e8f0;
+  --color-forge-text-muted: #8892b0;
+  --color-forge-accent: #6366f1;
+  --color-forge-accent-light: #818cf8;
+  --color-forge-accent-glow: rgba(99, 102, 241, 0.25);
+  --color-forge-success: #22c55e;
+  --color-forge-warning: #f59e0b;
+  --color-forge-danger: #ef4444;
+  --color-forge-deep: #6366f1;
+  --color-forge-comm: #22d3ee;
+  --color-forge-learn: #a78bfa;
+  --color-forge-distract: #f87171;
+  --font-family-sans: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+/* ─── Base ─────────────────────────────────────────────────── */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--color-forge-bg);
+  color: var(--color-forge-text);
+  font-family: var(--font-family-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-forge-border);
+  border-radius: 3px;
+}
+
+/* ─── XP floating animation ───────────────────────────────── */
+@keyframes floatUp {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-60px) scale(1.2);
+  }
+}
+
+.xp-float {
+  animation: floatUp 1.5s ease-out forwards;
+  pointer-events: none;
+  position: absolute;
+  z-index: 100;
+}
+
+/* ─── Pulse glow ──────────────────────────────────────────── */
+@keyframes pulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 8px var(--color-forge-accent-glow);
+  }
+  50% {
+    box-shadow: 0 0 24px var(--color-forge-accent-glow), 0 0 48px rgba(99, 102, 241, 0.1);
+  }
+}
+
+.pulse-glow {
+  animation: pulseGlow 2s ease-in-out infinite;
+}
+
+/* ─── Shimmer ─────────────────────────────────────────────── */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.shimmer {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(99, 102, 241, 0.1) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 2s ease-in-out infinite;
+}
+
+/* ─── Gauge ───────────────────────────────────────────────── */
+.gauge-track {
+  stroke: var(--color-forge-surface-2);
+  fill: none;
+}
+.gauge-fill {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 1s ease-in-out;
+}
+
+/* ─── Recharts overrides ──────────────────────────────────── */
+.recharts-text {
+  fill: var(--color-forge-text-muted) !important;
+  font-size: 11px;
+}
+.recharts-cartesian-grid line {
+  stroke: var(--color-forge-border) !important;
+}
