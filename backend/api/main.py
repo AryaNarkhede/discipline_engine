@@ -91,6 +91,16 @@ def _to_quest_out(q: QuestOrBoss) -> QuestOut:
     )
 
 
+@app.get("/", tags=["Health"])
+def root() -> dict[str, str]:
+    return {
+        "service": "discipline-engine-track-c",
+        "status": "ok",
+        "docs": "/docs",
+        "health": "/health",
+    }
+
+
 @app.get("/health", tags=["Health"])
 def healthcheck() -> dict[str, str]:
     return {"status": "ok", "service": "discipline-engine-track-c"}

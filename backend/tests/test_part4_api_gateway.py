@@ -57,6 +57,10 @@ def _register_and_auth(client: TestClient, username: str = "arunmtr45", email: s
 
 
 def test_health_and_auth_flow(client: TestClient):
+    root = client.get("/")
+    assert root.status_code == 200
+    assert root.json()["docs"] == "/docs"
+
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
