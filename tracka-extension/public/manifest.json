@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Tracka — Cognitive Flow & Active Friction",
+  "version": "0.1.0",
+  "description": "Zero-click telemetry, adaptive cognitive friction gates, intent timeboxes, and context-aware YouTube filtering.",
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "storage",
+    "alarms",
+    "idle",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:47291/*",
+    "http://localhost:47291/*",
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Tracka Focus HUD",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_page": "options.html",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
