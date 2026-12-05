@@ -1,6 +1,19 @@
-import { useMemo } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Flame, Zap, Play, Pause, Timer, Activity, Sparkles } from 'lucide-react';
+import {
+  Flame,
+  Zap,
+  Play,
+  Pause,
+  Timer,
+  Activity,
+  Sparkles,
+  Coffee,
+  AlertTriangle,
+  ShieldAlert,
+  Swords,
+  Gauge,
+} from 'lucide-react';
 import { useStore } from '../lib/store';
 import { CATEGORY_COLORS } from '../lib/mockData';
 
@@ -16,7 +29,9 @@ function FocusGauge({ score }) {
     <div className="relative flex items-center justify-center">
       <svg width="180" height="180" viewBox="0 0 180 180">
         <circle
-          cx="90" cy="90" r={radius}
+          cx="90"
+          cy="90"
+          r={radius}
           className="gauge-track"
           strokeWidth="10"
           strokeDasharray={`${arc} ${circumference}`}
@@ -25,7 +40,9 @@ function FocusGauge({ score }) {
           strokeLinecap="round"
         />
         <motion.circle
-          cx="90" cy="90" r={radius}
+          cx="90"
+          cy="90"
+          r={radius}
           className="gauge-fill"
           stroke={color}
           strokeWidth="10"
@@ -54,7 +71,13 @@ function FocusGauge({ score }) {
 
 // ── Timeline Bar ─────────────────────────────────────────────
 function TimelineBar({ blocks }) {
-  if (!blocks?.length) return null;
+  if (!blocks?.length) {
+    return (
+      <div className="h-6 rounded-lg bg-forge-bg/50 flex items-center justify-center text-xs text-forge-text-muted">
+        Start simulating or connect Local Core to populate today's timeline blocks
+      </div>
+    );
+  }
   const totalDuration = blocks.reduce((s, b) => s + b.duration, 0);
 
   return (
@@ -82,16 +105,35 @@ function TimelineBar({ blocks }) {
 }
 
 export default function TodayPage() {
-  const { state, dispatch } = useStore();
+  const { state, dispatch, actions } = useStore();
   const todayData = state.days[state.days.length - 1];
+  const [vaultError, setVaultError] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!state.breakActiveUntil) return;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [state.breakActiveUntil]);
+
+  const breakRemainingSec = state.breakActiveUntil
+    ? Math.max(0, Math.floor((new Date(state.breakActiveUntil).getTime() - nowMs) / 1000))
+    : 0;
+  const isBreakActive = breakRemainingSec > 0;
 
   const xpPct = state.xpNeeded > 0 ? (state.xpInLevel / state.xpNeeded) * 100 : 0;
+  const focusScore = state.liveHud?.focus_score || todayData?.focusScore || 0;
+  const flowIntegrity = state.liveHud?.flow_integrity ?? 100;
+  const isFakeWork = Boolean(state.liveHud?.is_fake_work);
+  const fatigueFlagged = Boolean(state.liveHud?.fatigue_flagged);
+  const fatigueAlert = state.liveHud?.fatigue_alert;
 
-  const focusRemaining = state.focusSession
-    ? Math.max(0, state.focusSession.remaining)
-    : null;
+  const focusRemaining = state.focusSession ? Math.max(0, state.focusSession.remaining) : null;
   const focusMinutes = focusRemaining !== null ? Math.floor(focusRemaining / 60) : 0;
   const focusSeconds = focusRemaining !== null ? focusRemaining % 60 : 0;
+
+  const boss = state.boss || { name: 'Ship the Dashboard', maxHP: 120, currentHP: 75, defeated: false };
+  const bossDepletedPct = boss.maxHP > 0 ? Math.round(((boss.maxHP - boss.currentHP) / boss.maxHP) * 100) : 0;
 
   const categoryLegend = useMemo(() => {
     if (!todayData?.categoryMinutes) return [];
@@ -102,8 +144,70 @@ export default function TodayPage() {
     }));
   }, [todayData]);
 
+  const handleVaultBreak = async (mins) => {
+    setVaultError('');
+    try {
+      await actions.startVaultBreak(mins);
+    } catch (err) {
+      setVaultError(err.message);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {/* ── Active Guilt-Free Break Banner ── */}
+      {isBreakActive && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="bg-forge-success/10 border border-forge-success/30 rounded-2xl px-5 py-4 flex items-center justify-between gap-4"
+        >
+          <div className="flex items-center gap-3">
+            <Coffee size={22} className="text-forge-success shrink-0" />
+            <div>
+              <p className="text-sm font-semibold text-forge-success">
+                Guilt-Free Break Mode Active — Friction Gates Paused
+              </p>
+              <p className="text-xs text-forge-text-muted">
+                You earned this rest. Step away or browse freely without losing your streak.
+              </p>
+            </div>
+          </div>
+          <span className="text-xl font-bold font-mono text-forge-success tabular-nums">
+            {String(Math.floor(breakRemainingSec / 60)).padStart(2, '0')}:
+            {String(breakRemainingSec % 60).padStart(2, '0')}
+          </span>
+        </motion.div>
+      )}
+
+      {/* ── Predictive Fatigue Nudge Banner ── */}
+      {(fatigueFlagged || fatigueAlert) && !isBreakActive && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="bg-forge-warning/10 border border-forge-warning/30 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4"
+        >
+          <div className="flex items-center gap-3">
+            <AlertTriangle size={20} className="text-forge-warning shrink-0" />
+            <div>
+              <p className="text-sm font-semibold text-forge-warning">Predictive Fatigue Nudge</p>
+              <p className="text-xs text-forge-text-muted">
+                {fatigueAlert ||
+                  'Focus velocity dropped and context-switching spiked. Reset before doomscrolling starts.'}
+              </p>
+            </div>
+          </div>
+          {(state.guiltFreeVaultMins ?? 0) >= 5 && (
+            <button
+              onClick={() => handleVaultBreak(Math.min(10, state.guiltFreeVaultMins))}
+              className="px-4 py-2 rounded-xl bg-forge-warning text-black text-xs font-bold hover:opacity-90 transition cursor-pointer"
+            >
+              Take {Math.min(10, state.guiltFreeVaultMins)}m Guilt-Free Break
+            </button>
+          )}
+        </motion.div>
+      )}
+
       {/* ── Header Stats ── */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
@@ -126,9 +230,10 @@ export default function TodayPage() {
             sub: `${state.freezeTokens} freeze tokens`,
           },
           {
-            label: 'Sparks',
-            value: state.sparks,
-            icon: <span className="text-lg">✨</span>,
+            label: 'Guilt-Free Vault',
+            value: `${state.guiltFreeVaultMins ?? 0}m`,
+            icon: <Coffee size={18} className="text-forge-success" />,
+            sub: `${state.sparks} Sparks earned`,
           },
         ].map((stat) => (
           <motion.div
@@ -157,7 +262,7 @@ export default function TodayPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* ── Live Activity + Focus Session ── */}
+        {/* ── Live Activity + Timeline + Focus Session ── */}
         <div className="lg:col-span-2 space-y-6">
           {/* Live Activity Card */}
           <motion.div
@@ -167,9 +272,16 @@ export default function TodayPage() {
             className="bg-forge-surface border border-forge-border rounded-2xl p-6"
           >
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-sm font-semibold text-forge-text-muted uppercase tracking-wider flex items-center gap-2">
-                <Activity size={14} /> Live Activity
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-forge-text-muted uppercase tracking-wider flex items-center gap-2">
+                  <Activity size={14} /> Live Activity
+                </h2>
+                {isFakeWork && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-forge-danger/15 text-forge-danger text-[11px] font-semibold">
+                    <ShieldAlert size={12} /> Fake Work Detected (XP Paused)
+                  </span>
+                )}
+              </div>
               <button
                 onClick={() => dispatch({ type: 'TOGGLE_SIMULATION' })}
                 className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer
@@ -193,15 +305,15 @@ export default function TodayPage() {
                   <span
                     className="px-2 py-0.5 rounded-md text-xs font-medium"
                     style={{
-                      backgroundColor: CATEGORY_COLORS[state.currentApp.category] + '22',
-                      color: CATEGORY_COLORS[state.currentApp.category],
+                      backgroundColor: (CATEGORY_COLORS[state.currentApp.category] || '#6366f1') + '22',
+                      color: CATEGORY_COLORS[state.currentApp.category] || '#818cf8',
                     }}
                   >
                     {state.currentApp.category}
                   </span>
                   <span className="text-xs text-forge-text-muted flex items-center gap-1">
                     <Timer size={12} />
-                    {Math.floor(state.activityTimer * 3 / 60)}m {(state.activityTimer * 3) % 60}s
+                    {Math.floor((state.activityTimer * 3) / 60)}m {(state.activityTimer * 3) % 60}s
                   </span>
                 </div>
               </div>
@@ -223,7 +335,7 @@ export default function TodayPage() {
             </h2>
             <TimelineBar blocks={todayData?.blocks} />
             <div className="flex gap-4 mt-3 flex-wrap">
-              {categoryLegend.map(c => (
+              {categoryLegend.map((c) => (
                 <div key={c.category} className="flex items-center gap-1.5 text-xs text-forge-text-muted">
                   <div className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: c.color }} />
                   {c.category}: {c.minutes}m
@@ -242,7 +354,9 @@ export default function TodayPage() {
           >
             {state.focusSession ? (
               <div className="text-center">
-                <p className="text-xs uppercase tracking-wider text-forge-text-muted mb-2">Focus Session (60× speed)</p>
+                <p className="text-xs uppercase tracking-wider text-forge-text-muted mb-2">
+                  Focus Session (60× speed)
+                </p>
                 <p className="text-6xl font-extrabold font-mono tabular-nums">
                   {String(focusMinutes).padStart(2, '0')}:{String(focusSeconds).padStart(2, '0')}
                 </p>
@@ -250,19 +364,28 @@ export default function TodayPage() {
                   <motion.div
                     className="h-full rounded-full bg-gradient-to-r from-forge-accent to-forge-success"
                     style={{
-                      width: `${((state.focusSession.duration - state.focusSession.remaining) / state.focusSession.duration) * 100}%`,
+                      width: `${
+                        ((state.focusSession.duration - state.focusSession.remaining) /
+                          state.focusSession.duration) *
+                        100
+                      }%`,
                     }}
                   />
                 </div>
                 <p className="text-xs text-forge-text-muted mt-2">
-                  {Math.round(((state.focusSession.duration - state.focusSession.remaining) / state.focusSession.duration) * 100)}% complete
+                  {Math.round(
+                    ((state.focusSession.duration - state.focusSession.remaining) /
+                      state.focusSession.duration) *
+                      100
+                  )}
+                  % complete
                 </p>
               </div>
             ) : (
               <div className="text-center">
                 <h3 className="text-lg font-semibold mb-2">Ready to focus?</h3>
                 <p className="text-sm text-forge-text-muted mb-4">
-                  Start a 25-minute focus session to earn XP and complete quests.
+                  Start a 25-minute focus block to deal Boss damage, earn XP, and bank Guilt-Free Vault minutes.
                 </p>
                 <button
                   onClick={() => dispatch({ type: 'START_FOCUS_SESSION', payload: { demoMode: true } })}
@@ -275,7 +398,7 @@ export default function TodayPage() {
           </motion.div>
         </div>
 
-        {/* ── Right Column: Focus Gauge ── */}
+        {/* ── Right Column: Focus Gauge, Flow Integrity, Boss HUD, Vault ── */}
         <div className="space-y-6">
           <motion.div
             initial={{ opacity: 0, y: 10 }}
@@ -286,7 +409,28 @@ export default function TodayPage() {
             <h2 className="text-sm font-semibold text-forge-text-muted uppercase tracking-wider mb-4 self-start">
               Focus Score
             </h2>
-            <FocusGauge score={todayData?.focusScore ?? 0} />
+            <FocusGauge score={focusScore} />
+
+            {/* Attention Residue / Flow Integrity Meter */}
+            <div className="w-full mt-4 pt-4 border-t border-forge-border">
+              <div className="flex items-center justify-between text-xs mb-1.5">
+                <span className="text-forge-text-muted flex items-center gap-1.5">
+                  <Gauge size={13} className="text-forge-accent-light" /> Flow Integrity (Anti-Residue)
+                </span>
+                <span className="font-bold">{flowIntegrity}%</span>
+              </div>
+              <div className="h-2 bg-forge-bg rounded-full overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${flowIntegrity}%`,
+                    backgroundColor:
+                      flowIntegrity >= 70 ? '#22c55e' : flowIntegrity >= 45 ? '#f59e0b' : '#ef4444',
+                  }}
+                />
+              </div>
+            </div>
+
             <div className="mt-4 grid grid-cols-2 gap-3 w-full text-center">
               <div className="bg-forge-bg/50 rounded-xl p-3">
                 <p className="text-lg font-bold">{todayData?.totalMinutes ?? 0}m</p>
@@ -299,21 +443,63 @@ export default function TodayPage() {
             </div>
           </motion.div>
 
-          {/* Quick Stats */}
+          {/* Guilt-Free Time Vault */}
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.3 }}
             className="bg-forge-surface border border-forge-border rounded-2xl p-6"
           >
-            <h2 className="text-sm font-semibold text-forge-text-muted uppercase tracking-wider mb-4">
-              Today's XP
-            </h2>
-            <p className="text-3xl font-extrabold bg-gradient-to-r from-forge-accent-light to-forge-success bg-clip-text text-transparent">
-              +{todayData?.xpEarned ?? 0}
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-sm font-semibold text-forge-text-muted uppercase tracking-wider flex items-center gap-1.5">
+                <Coffee size={14} className="text-forge-success" /> Guilt-Free Vault
+              </h2>
+              <span className="text-lg font-extrabold text-forge-success">
+                {state.guiltFreeVaultMins ?? 0}m
+              </span>
+            </div>
+            <p className="text-xs text-forge-text-muted mb-3">
+              Cash in earned break minutes to pause friction gates with zero guilt.
             </p>
-            <p className="text-xs text-forge-text-muted mt-1">
-              {todayData?.focusMinutes ?? 0} focused minutes
+            <div className="grid grid-cols-3 gap-2">
+              {[5, 10, 15].map((mins) => (
+                <button
+                  key={mins}
+                  disabled={(state.guiltFreeVaultMins ?? 0) < mins || isBreakActive}
+                  onClick={() => handleVaultBreak(mins)}
+                  className="py-2 rounded-xl bg-forge-success/10 border border-forge-success/20 text-forge-success text-xs font-semibold hover:bg-forge-success/20 transition disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {mins}m Break
+                </button>
+              ))}
+            </div>
+            {vaultError && <p className="text-xs text-forge-danger mt-2">{vaultError}</p>}
+          </motion.div>
+
+          {/* Active Boss Fight Mini-HUD */}
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.35 }}
+            className="bg-forge-surface border border-forge-border rounded-2xl p-6"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-sm font-semibold text-forge-text-muted uppercase tracking-wider flex items-center gap-1.5">
+                <Swords size={14} className="text-forge-danger" /> Active Boss
+              </h2>
+              <span className="text-xs text-forge-danger font-semibold">
+                {boss.currentHP}/{boss.maxHP} HP
+              </span>
+            </div>
+            <p className="text-sm font-semibold mb-2 truncate">{boss.name}</p>
+            <div className="h-2.5 bg-forge-bg rounded-full overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-forge-danger to-red-400 transition-all duration-500"
+                style={{ width: `${100 - bossDepletedPct}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-forge-text-muted mt-2">
+              +{todayData?.xpEarned ?? 0} XP earned today · {todayData?.focusMinutes ?? 0}m focused
             </p>
           </motion.div>
         </div>

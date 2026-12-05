@@ -6,19 +6,30 @@ import { SQUAD_MEMBERS } from '../lib/mockData';
 export default function SquadPage() {
   const { state } = useStore();
 
+  const backendSquad = state.user && state.squad?.members?.length ? state.squad : null;
+
   // Co-op boss: shared progress bar
-  const coopBossMax = 600; // minutes total
-  const coopBossProgress = 420; // pre-set for demo
+  const coopBossName = backendSquad?.coop_boss_name || 'Sprint Dragon';
+  const coopBossMax = backendSquad?.coop_boss_max_mins || 600;
+  const coopBossProgress = backendSquad?.coop_boss_progress_mins ?? 420;
 
   // Your rank in the squad
   const myGoalPct = Math.min(
     100,
     Math.round((state.days.slice(-7).reduce((s, d) => s + d.focusMinutes, 0) / 700) * 100)
   );
-  const allMembers = [
-    { name: 'You', avatar: '🧑', goalPct: myGoalPct, role: 'Engineer', isYou: true },
-    ...SQUAD_MEMBERS.map(m => ({ ...m, isYou: false })),
-  ].sort((a, b) => b.goalPct - a.goalPct);
+  const allMembers = backendSquad
+    ? backendSquad.members.map((m) => ({
+        name: m.username,
+        avatar: m.avatar,
+        role: m.role,
+        goalPct: m.goal_pct,
+        isYou: m.is_you,
+      }))
+    : [
+        { name: 'You', avatar: '🧑', goalPct: myGoalPct, role: 'Engineer', isYou: true },
+        ...SQUAD_MEMBERS.map((m) => ({ ...m, isYou: false })),
+      ].sort((a, b) => b.goalPct - a.goalPct);
 
   return (
     <div className="space-y-6">
@@ -119,7 +130,7 @@ export default function SquadPage() {
             </h2>
             <div className="text-center mb-4">
               <span className="text-5xl">🐲</span>
-              <h3 className="text-lg font-bold mt-2">Sprint Dragon</h3>
+              <h3 className="text-lg font-bold mt-2">{coopBossName}</h3>
               <p className="text-xs text-forge-text-muted">
                 Squad must focus {coopBossMax} min combined this week
               </p>

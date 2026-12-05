@@ -1,21 +1,87 @@
 import { createContext, useContext, useReducer, useEffect, useCallback, useRef } from 'react';
-import { generateMockData, generateQuests, APPS } from './mockData';
-import { calcXP, focusMultiplier, levelFromTotalXP, xpToNext } from './gamification';
+import { generateMockData, generateQuests, APPS, SQUAD_MEMBERS } from './mockData';
+import { calcXP, focusMultiplier, levelFromTotalXP } from './gamification';
+import {
+  activateVaultBreak,
+  checkBackendHealth,
+  createBossFight,
+  fetchCoachInsights,
+  fetchDashboardSummary,
+  fetchLiveHud,
+  fetchMe,
+  fetchSquadLeaderboard,
+  getAuthToken,
+  ingestTelemetryBatch,
+  loginUser,
+  notifyLocalCoreBreak,
+  probeLocalCore,
+  registerUser,
+  setAuthToken,
+} from './api';
 
 const STORAGE_KEY = 'discipline_engine_state';
 
-// ── Initial state ────────────────────────────────────────────
+function mapBackendQuest(q) {
+  return {
+    id: q.id,
+    title: q.title,
+    description: q.description,
+    difficulty: q.difficulty,
+    progress: q.progress_pct ?? 0,
+    completed: q.status === 'completed',
+    xpReward: q.xp_reward ?? 0,
+    sparksReward: q.sparks_reward ?? 0,
+    targetMins: q.target_mins ?? 0,
+    progressMins: q.progress_mins ?? 0,
+  };
+}
+
+function mapBackendBoss(b) {
+  if (!b) {
+    return {
+      name: 'Ship the Dashboard',
+      maxHP: 120,
+      currentHP: 75,
+      defeated: false,
+    };
+  }
+  return {
+    id: b.id,
+    name: b.title,
+    maxHP: b.max_hp,
+    currentHP: b.current_hp,
+    defeated: b.status === 'completed' || b.current_hp <= 0,
+    deadline: b.deadline,
+  };
+}
+
 function getInitialState() {
   try {
     const stored = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('focusforge_state');
     if (stored) {
       const parsed = JSON.parse(stored);
-      // Re-generate quests from stored day data
       const todayData = parsed.days?.[parsed.days.length - 1];
-      parsed.quests = generateQuests(todayData);
-      return parsed;
+      if (!parsed.quests) {
+        parsed.quests = generateQuests(todayData);
+      }
+      return {
+        guiltFreeVaultMins: 15,
+        breakActiveUntil: null,
+        backendOnline: false,
+        localCoreOnline: false,
+        user: null,
+        liveHud: null,
+        coachInsights: [],
+        squad: null,
+        authModalOpen: false,
+        ...parsed,
+        // Always reset transient flags on reload
+        coachLoading: false,
+        rewardModal: null,
+        xpAnimations: [],
+      };
     }
-  } catch (e) {
+  } catch {
     // fall through
   }
   return createFreshState();
@@ -27,48 +93,190 @@ function createFreshState() {
   return {
     ...mock,
     quests: generateQuests(todayData),
-    // Live activity state
     currentApp: APPS[0],
     activityTimer: 0,
     simulationActive: false,
-    // Focus session
-    focusSession: null, // { startedAt, duration, remaining, demoMode }
-    // Boss fight
+    focusSession: null,
     boss: {
       name: 'Ship the Dashboard',
       maxHP: 120,
       currentHP: 75,
       defeated: false,
     },
-    // Chat messages
+    guiltFreeVaultMins: 15,
+    breakActiveUntil: null,
+    liveHud: {
+      focus_score: todayData?.focusScore ?? 78,
+      flow_integrity: Math.max(35, 100 - Math.min(60, (todayData?.contextSwitches ?? 6) * 3)),
+      is_fake_work: false,
+      fatigue_flagged: false,
+      fatigue_alert: null,
+      recent_sessions: [],
+    },
+    coachInsights: [],
+    squad: {
+      members: SQUAD_MEMBERS.map((m) => ({
+        username: m.name,
+        avatar: m.avatar,
+        role: m.role,
+        goal_pct: m.goalPct,
+        is_you: false,
+      })),
+      coop_boss_name: 'Sprint Dragon',
+      coop_boss_progress_mins: 420,
+      coop_boss_max_mins: 600,
+    },
+    backendOnline: false,
+    localCoreOnline: false,
+    user: null,
+    authModalOpen: false,
     chatMessages: [
-      { role: 'assistant', content: 'Hey! I\'m your focus coach. Ask me anything about your productivity patterns, or try one of the suggested prompts below. 🎯' },
+      {
+        role: 'assistant',
+        content:
+          "Hey! I'm your Discipline Engine Focus Coach. Ask me anything about your focus patterns, Guilt-Free Vault, or Boss Fight—or try a suggested prompt below. 🎯",
+      },
     ],
     coachLoading: false,
-    // Privacy settings
     privacy: {
       trackDeepWork: true,
       trackCommunication: true,
       trackLearning: true,
       trackDistraction: true,
-      blocklist: ['facebook.com', 'tiktok.com', 'instagram.com'],
+      blocklist: ['facebook.com', 'tiktok.com', 'instagram.com', 'reddit.com'],
       paused: false,
     },
-    // XP animation queue
     xpAnimations: [],
-    // Reward modal
     rewardModal: null,
   };
 }
 
-// ── Reducer ──────────────────────────────────────────────────
 function reducer(state, action) {
   switch (action.type) {
     case 'RESET_DEMO':
-      return createFreshState();
+      return {
+        ...createFreshState(),
+        backendOnline: state.backendOnline,
+        localCoreOnline: state.localCoreOnline,
+      };
 
-    case 'SET_CURRENT_APP':
-      return { ...state, currentApp: action.payload };
+    case 'SET_CONNECTION_STATUS':
+      return {
+        ...state,
+        backendOnline: action.payload.backendOnline ?? state.backendOnline,
+        localCoreOnline: action.payload.localCoreOnline ?? state.localCoreOnline,
+      };
+
+    case 'SET_USER':
+      return { ...state, user: action.payload };
+
+    case 'SET_AUTH_MODAL':
+      return { ...state, authModalOpen: action.payload };
+
+    case 'HYDRATE_BACKEND': {
+      const { summary, live, squad, insights } = action.payload;
+      const fallbackDays = state.days;
+      const days =
+        summary?.days?.length > 0
+          ? summary.days.map((d, idx) => ({
+              ...d,
+              blocks: fallbackDays[idx]?.blocks || [],
+            }))
+          : state.days;
+
+      return {
+        ...state,
+        totalXP: summary.totalXP,
+        level: summary.level,
+        xpInLevel: summary.xpInLevel,
+        xpNeeded: summary.xpNeeded,
+        streak: summary.streak,
+        longestStreak: summary.longestStreak,
+        sparks: summary.sparks,
+        freezeTokens: summary.freezeTokens,
+        guiltFreeVaultMins: summary.guiltFreeVaultMins ?? 0,
+        breakActiveUntil: summary.breakActiveUntil ?? null,
+        days,
+        quests: {
+          daily: (summary.quests?.daily || []).map(mapBackendQuest),
+          weekly: summary.quests?.weekly
+            ? mapBackendQuest(summary.quests.weekly)
+            : state.quests.weekly,
+        },
+        boss: mapBackendBoss(summary.boss),
+        liveHud: live || state.liveHud,
+        squad: squad || state.squad,
+        coachInsights: insights || state.coachInsights,
+      };
+    }
+
+    case 'UPDATE_LIVE_HUD':
+      return {
+        ...state,
+        liveHud: action.payload,
+        ...(action.payload?.profile
+          ? {
+              totalXP: action.payload.profile.total_xp,
+              level: action.payload.profile.level,
+              xpInLevel: action.payload.profile.xp_in_level,
+              xpNeeded: action.payload.profile.xp_needed,
+              streak: action.payload.profile.current_streak,
+              sparks: action.payload.profile.sparks,
+              guiltFreeVaultMins: action.payload.profile.guilt_free_vault_mins,
+              breakActiveUntil: action.payload.profile.break_active_until,
+            }
+          : {}),
+        ...(action.payload?.active_boss ? { boss: mapBackendBoss(action.payload.active_boss) } : {}),
+      };
+
+    case 'UPDATE_LOCAL_CORE_LIVE': {
+      const lc = action.payload;
+      if (!lc) return state;
+      return {
+        ...state,
+        localCoreOnline: true,
+        currentApp: lc.current_app
+          ? {
+              name: lc.current_app,
+              category: lc.category || state.currentApp.category,
+              icon: lc.icon || '💻',
+            }
+          : state.currentApp,
+        liveHud: {
+          ...(state.liveHud || {}),
+          focus_score: lc.focus_score ?? state.liveHud?.focus_score ?? 0,
+          flow_integrity: lc.flow_integrity ?? state.liveHud?.flow_integrity ?? 100,
+          is_fake_work: lc.is_fake_work ?? state.liveHud?.is_fake_work ?? false,
+        },
+      };
+    }
+
+    case 'SET_CURRENT_APP': {
+      const nextApp = action.payload;
+      const isDistraction = nextApp.category === 'Distraction';
+      const prevSwitches = state.days[state.days.length - 1]?.contextSwitches ?? 0;
+      const nextFlow = isDistraction
+        ? Math.max(25, (state.liveHud?.flow_integrity ?? 85) - 8)
+        : Math.min(100, (state.liveHud?.flow_integrity ?? 85) + 2);
+      const fatigueFlagged = nextFlow < 45;
+      return {
+        ...state,
+        currentApp: nextApp,
+        liveHud: {
+          ...(state.liveHud || {}),
+          flow_integrity: nextFlow,
+          fatigue_flagged: fatigueFlagged,
+          fatigue_alert: fatigueFlagged
+            ? 'Context-switching spiked. Cash in 10m from your Guilt-Free Vault before doomscrolling hits.'
+            : null,
+        },
+        days: state.days.map((d, idx) =>
+          idx === state.days.length - 1
+            ? { ...d, contextSwitches: prevSwitches + 1 }
+            : d
+        ),
+      };
+    }
 
     case 'TICK_ACTIVITY_TIMER':
       return { ...state, activityTimer: state.activityTimer + 1 };
@@ -82,7 +290,7 @@ function reducer(state, action) {
         ...state,
         focusSession: {
           startedAt: Date.now(),
-          duration: 25 * 60, // 25 min in seconds
+          duration: 25 * 60,
           remaining: 25 * 60,
           demoMode,
           elapsed: 0,
@@ -92,7 +300,7 @@ function reducer(state, action) {
 
     case 'TICK_FOCUS_SESSION': {
       if (!state.focusSession) return state;
-      const decrement = state.focusSession.demoMode ? 60 : 1; // 60× speed in demo
+      const decrement = state.focusSession.demoMode ? 60 : 1;
       const remaining = Math.max(0, state.focusSession.remaining - decrement);
       const elapsed = state.focusSession.duration - remaining;
       return {
@@ -115,7 +323,6 @@ function reducer(state, action) {
       const newTotalXP = state.totalXP + xpEarned;
       const newLevelInfo = levelFromTotalXP(newTotalXP);
       const leveledUp = newLevelInfo.level > state.level;
-      // Update boss
       const newBossHP = Math.max(0, state.boss.currentHP - sessionMinutes);
       return {
         ...state,
@@ -123,6 +330,7 @@ function reducer(state, action) {
         totalXP: newTotalXP,
         ...newLevelInfo,
         sparks: state.sparks + Math.floor(xpEarned / 10),
+        guiltFreeVaultMins: (state.guiltFreeVaultMins ?? 0) + 5,
         boss: {
           ...state.boss,
           currentHP: newBossHP,
@@ -154,6 +362,16 @@ function reducer(state, action) {
     case 'UPDATE_BOSS_NAME':
       return { ...state, boss: { ...state.boss, name: action.payload } };
 
+    case 'SET_BOSS':
+      return { ...state, boss: action.payload };
+
+    case 'ACTIVATE_VAULT_BREAK':
+      return {
+        ...state,
+        guiltFreeVaultMins: action.payload.remainingVaultMins,
+        breakActiveUntil: action.payload.breakActiveUntil,
+      };
+
     case 'TOGGLE_PRIVACY': {
       const key = action.payload;
       return {
@@ -176,20 +394,17 @@ function reducer(state, action) {
         ...state,
         privacy: {
           ...state.privacy,
-          blocklist: state.privacy.blocklist.filter(i => i !== action.payload),
+          blocklist: state.privacy.blocklist.filter((i) => i !== action.payload),
         },
       };
 
     case 'ADD_XP_ANIMATION':
-      return {
-        ...state,
-        xpAnimations: [...state.xpAnimations, action.payload],
-      };
+      return { ...state, xpAnimations: [...state.xpAnimations, action.payload] };
 
     case 'REMOVE_XP_ANIMATION':
       return {
         ...state,
-        xpAnimations: state.xpAnimations.filter(a => a.id !== action.payload),
+        xpAnimations: state.xpAnimations.filter((a) => a.id !== action.payload),
       };
 
     default:
@@ -197,7 +412,6 @@ function reducer(state, action) {
   }
 }
 
-// ── Context ──────────────────────────────────────────────────
 const StoreContext = createContext(null);
 
 export function StoreProvider({ children }) {
@@ -205,23 +419,94 @@ export function StoreProvider({ children }) {
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  // Persist to localStorage on every change (debounced)
+  const syncFromBackend = useCallback(async () => {
+    if (!getAuthToken()) return false;
+    try {
+      const [summary, live, squad, insights] = await Promise.all([
+        fetchDashboardSummary(),
+        fetchLiveHud(),
+        fetchSquadLeaderboard(),
+        fetchCoachInsights(),
+      ]);
+      dispatch({
+        type: 'HYDRATE_BACKEND',
+        payload: { summary, live, squad, insights },
+      });
+      return true;
+    } catch (err) {
+      if (err.status === 401) {
+        setAuthToken(null);
+        dispatch({ type: 'SET_USER', payload: null });
+      }
+      return false;
+    }
+  }, []);
+
+  // Initial backend + Local Core discovery
+  useEffect(() => {
+    let cancelled = false;
+    async function init() {
+      const [backendOnline, localLive] = await Promise.all([
+        checkBackendHealth(),
+        probeLocalCore(),
+      ]);
+      if (cancelled) return;
+      dispatch({
+        type: 'SET_CONNECTION_STATUS',
+        payload: { backendOnline, localCoreOnline: Boolean(localLive) },
+      });
+      if (localLive) {
+        dispatch({ type: 'UPDATE_LOCAL_CORE_LIVE', payload: localLive });
+      }
+      if (backendOnline && getAuthToken()) {
+        try {
+          const user = await fetchMe();
+          if (!cancelled) {
+            dispatch({ type: 'SET_USER', payload: user });
+            await syncFromBackend();
+          }
+        } catch {
+          setAuthToken(null);
+        }
+      }
+    }
+    init();
+    return () => {
+      cancelled = true;
+    };
+  }, [syncFromBackend]);
+
+  // Poll live HUD from Track C & Track B every 10s when connected
+  useEffect(() => {
+    if (!state.backendOnline || !state.user) return;
+    const interval = setInterval(async () => {
+      try {
+        const live = await fetchLiveHud();
+        dispatch({ type: 'UPDATE_LIVE_HUD', payload: live });
+      } catch {
+        // ignore transient errors
+      }
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [state.backendOnline, state.user]);
+
+  // Persist to localStorage (debounced)
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
-        const { xpAnimations, rewardModal, coachLoading, ...rest } = state;
+        const { xpAnimations, rewardModal, coachLoading, authModalOpen, ...rest } = state;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(rest));
-      } catch (e) {
-        // quota exceeded, ignore
+      } catch {
+        // ignore
       }
     }, 300);
     return () => clearTimeout(timer);
   }, [state]);
 
-  // Activity simulation
+  // Activity simulation (and optional Track C telemetry push)
   useEffect(() => {
     if (!state.simulationActive) return;
-    const interval = setInterval(() => {
+    const interval = setInterval(async () => {
       const apps = APPS;
       const current = stateRef.current.currentApp;
       let next;
@@ -230,6 +515,28 @@ export function StoreProvider({ children }) {
       } while (next.name === current.name);
       dispatch({ type: 'SET_CURRENT_APP', payload: next });
       dispatch({ type: 'TICK_ACTIVITY_TIMER' });
+
+      // If connected to Track C, push real sanitized telemetry every 3rd tick
+      if (stateRef.current.backendOnline && stateRef.current.user && stateRef.current.activityTimer % 3 === 0) {
+        try {
+          await ingestTelemetryBatch([
+            {
+              source: 'os_agent',
+              app_name: next.name,
+              category: next.category,
+              duration_sec: 120,
+              idle_sec: 5,
+              input_cadence_score: next.category === 'Distraction' ? 0.45 : 0.85,
+              tab_switches: next.category === 'Distraction' ? 6 : 1,
+              intentional: next.category === 'Deep work',
+            },
+          ]);
+          const live = await fetchLiveHud();
+          dispatch({ type: 'UPDATE_LIVE_HUD', payload: live });
+        } catch {
+          // ignore if offline
+        }
+      }
     }, 3000);
     return () => clearInterval(interval);
   }, [state.simulationActive]);
@@ -238,17 +545,126 @@ export function StoreProvider({ children }) {
   useEffect(() => {
     if (!state.focusSession) return;
     if (state.focusSession.remaining <= 0) {
-      dispatch({ type: 'END_FOCUS_SESSION' });
+      const finish = async () => {
+        dispatch({ type: 'END_FOCUS_SESSION' });
+        if (stateRef.current.backendOnline && stateRef.current.user) {
+          try {
+            await ingestTelemetryBatch([
+              {
+                source: 'os_agent',
+                app_name: 'Focus Session',
+                category: 'Deep work',
+                duration_sec: 1500,
+                idle_sec: 30,
+                input_cadence_score: 0.92,
+                tab_switches: 1,
+                intentional: true,
+              },
+            ]);
+            await syncFromBackend();
+          } catch {
+            // keep local reward modal
+          }
+        }
+      };
+      finish();
       return;
     }
     const interval = setInterval(() => {
       dispatch({ type: 'TICK_FOCUS_SESSION' });
     }, 1000);
     return () => clearInterval(interval);
-  }, [state.focusSession?.remaining, !!state.focusSession]);
+  }, [state.focusSession?.remaining, !!state.focusSession, syncFromBackend]);
+
+  const login = useCallback(
+    async ({ usernameOrEmail, password }) => {
+      const res = await loginUser({ usernameOrEmail, password });
+      dispatch({ type: 'SET_USER', payload: res.user });
+      dispatch({ type: 'SET_AUTH_MODAL', payload: false });
+      await syncFromBackend();
+      return res.user;
+    },
+    [syncFromBackend]
+  );
+
+  const register = useCallback(
+    async (payload) => {
+      const res = await registerUser(payload);
+      dispatch({ type: 'SET_USER', payload: res.user });
+      dispatch({ type: 'SET_AUTH_MODAL', payload: false });
+      await syncFromBackend();
+      return res.user;
+    },
+    [syncFromBackend]
+  );
+
+  const logout = useCallback(() => {
+    setAuthToken(null);
+    dispatch({ type: 'SET_USER', payload: null });
+  }, []);
+
+  const startVaultBreak = useCallback(async (minutes) => {
+    if (stateRef.current.backendOnline && stateRef.current.user) {
+      const res = await activateVaultBreak(minutes);
+      dispatch({
+        type: 'ACTIVATE_VAULT_BREAK',
+        payload: {
+          remainingVaultMins: res.remaining_vault_mins,
+          breakActiveUntil: res.break_active_until,
+        },
+      });
+      await notifyLocalCoreBreak(minutes, res.break_active_until);
+      return res;
+    }
+
+    const available = stateRef.current.guiltFreeVaultMins ?? 0;
+    if (available < minutes) {
+      throw new Error(`Need ${minutes}m in your Guilt-Free Vault (${available}m available).`);
+    }
+    const until = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+    dispatch({
+      type: 'ACTIVATE_VAULT_BREAK',
+      payload: {
+        remainingVaultMins: available - minutes,
+        breakActiveUntil: until,
+      },
+    });
+    await notifyLocalCoreBreak(minutes, until);
+    return { break_active_until: until, remaining_vault_mins: available - minutes };
+  }, []);
+
+  const spawnBoss = useCallback(async ({ title, targetMins = 120, deadline = null }) => {
+    if (stateRef.current.backendOnline && stateRef.current.user) {
+      const boss = await createBossFight({ title, targetMins, deadline });
+      dispatch({ type: 'SET_BOSS', payload: mapBackendBoss(boss) });
+      return boss;
+    }
+    const localBoss = {
+      name: title,
+      maxHP: targetMins,
+      currentHP: targetMins,
+      defeated: false,
+      deadline,
+    };
+    dispatch({ type: 'SET_BOSS', payload: localBoss });
+    return localBoss;
+  }, []);
 
   return (
-    <StoreContext.Provider value={{ state, dispatch }}>
+    <StoreContext.Provider
+      value={{
+        state,
+        dispatch,
+        actions: {
+          login,
+          register,
+          logout,
+          syncFromBackend,
+          startVaultBreak,
+          spawnBoss,
+        },
+      }}
+    >
       {children}
     </StoreContext.Provider>
   );

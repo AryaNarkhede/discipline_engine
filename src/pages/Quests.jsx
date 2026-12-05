@@ -75,11 +75,28 @@ function QuestCard({ quest, index }) {
 }
 
 export default function QuestsPage() {
-  const { state, dispatch } = useStore();
+  const { state, actions } = useStore();
   const { quests, boss } = state;
   const [bossNameInput, setBossNameInput] = useState('');
+  const [bossTargetMins, setBossTargetMins] = useState(120);
+  const [spawning, setSpawning] = useState(false);
 
   const bossHPPct = boss.maxHP > 0 ? ((boss.maxHP - boss.currentHP) / boss.maxHP) * 100 : 0;
+
+  const handleSpawnBoss = async (e) => {
+    e.preventDefault();
+    if (!bossNameInput.trim() || spawning) return;
+    setSpawning(true);
+    try {
+      await actions.spawnBoss({
+        title: bossNameInput.trim(),
+        targetMins: Number(bossTargetMins) || 120,
+      });
+      setBossNameInput('');
+    } finally {
+      setSpawning(false);
+    }
+  };
 
   return (
     <div className="space-y-8">
@@ -210,27 +227,33 @@ export default function QuestsPage() {
                   </div>
                 </div>
 
-                {/* Rename boss */}
-                <div className="flex gap-2">
+                {/* Spawn new Deadline Boss */}
+                <form onSubmit={handleSpawnBoss} className="flex flex-wrap gap-2">
                   <input
                     type="text"
                     value={bossNameInput}
                     onChange={(e) => setBossNameInput(e.target.value)}
-                    placeholder="Rename your boss task…"
-                    className="flex-1 bg-forge-bg border border-forge-border rounded-xl px-4 py-2 text-sm text-forge-text placeholder:text-forge-text-muted/50 focus:outline-none focus:border-forge-accent"
+                    placeholder="New deadline boss (e.g. OS Lab Submission)…"
+                    className="flex-1 min-w-[200px] bg-forge-bg border border-forge-border rounded-xl px-4 py-2 text-sm text-forge-text placeholder:text-forge-text-muted/50 focus:outline-none focus:border-forge-accent"
+                  />
+                  <input
+                    type="number"
+                    min={25}
+                    max={1200}
+                    step={25}
+                    value={bossTargetMins}
+                    onChange={(e) => setBossTargetMins(e.target.value)}
+                    title="Target deep-work minutes (Boss HP)"
+                    className="w-24 bg-forge-bg border border-forge-border rounded-xl px-3 py-2 text-sm text-forge-text focus:outline-none focus:border-forge-accent"
                   />
                   <button
-                    onClick={() => {
-                      if (bossNameInput.trim()) {
-                        dispatch({ type: 'UPDATE_BOSS_NAME', payload: bossNameInput.trim() });
-                        setBossNameInput('');
-                      }
-                    }}
-                    className="px-4 py-2 rounded-xl bg-forge-danger/15 text-forge-danger text-sm font-medium hover:bg-forge-danger/25 transition cursor-pointer"
+                    type="submit"
+                    disabled={!bossNameInput.trim() || spawning}
+                    className="px-4 py-2 rounded-xl bg-forge-danger/15 text-forge-danger text-sm font-medium hover:bg-forge-danger/25 transition cursor-pointer disabled:opacity-40"
                   >
-                    Set
+                    {spawning ? 'Spawning…' : 'Spawn Boss'}
                   </button>
-                </div>
+                </form>
               </>
             )}
           </div>

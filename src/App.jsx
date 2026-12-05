@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { StoreProvider } from './lib/store';
 import Sidebar from './components/Sidebar';
 import RewardModal from './components/RewardModal';
+import AuthModal from './components/AuthModal';
 import TodayPage from './pages/Today';
 import QuestsPage from './pages/Quests';
 import CoachPage from './pages/Coach';
@@ -26,6 +27,7 @@ export default function App() {
             </Routes>
           </main>
           <RewardModal />
+          <AuthModal />
         </div>
       </BrowserRouter>
     </StoreProvider>
