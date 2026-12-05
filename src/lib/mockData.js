@@ -178,11 +178,14 @@ export function buildHeatmapData(days) {
 
   for (let hour = 6; hour <= 20; hour++) {
     for (let dow = 0; dow < 7; dow++) {
-      const matchingDays = days.filter(d => d.dayOfWeek === dow);
+      const matchingDays = days.filter(d => {
+        const dDow = d.dayOfWeek ?? new Date(`${d.date}T12:00:00`).getDay();
+        return dDow === dow;
+      });
       let totalFocus = 0;
       let count = 0;
       matchingDays.forEach(d => {
-        d.blocks.forEach(b => {
+        (d.blocks || []).forEach(b => {
           if (Math.floor(b.startHour) === hour && (b.category === 'Deep work' || b.category === 'Learning')) {
             totalFocus += b.duration;
             count++;

@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   Swords,
   Gauge,
+  Bell,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { CATEGORY_COLORS } from '../lib/mockData';
@@ -96,7 +97,7 @@ function TimelineBar({ blocks }) {
           }}
         >
           <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2 py-1 bg-forge-surface-2 rounded text-xs whitespace-nowrap opacity-0 group-hover:opacity-100 transition pointer-events-none z-10 border border-forge-border">
-            {b.icon} {b.app} · {b.duration}m
+            {b.icon} {b.app} · {b.duration}m{b.focusScore !== undefined ? ` · Score ${b.focusScore}` : ''}
           </div>
         </motion.div>
       ))}
@@ -109,6 +110,9 @@ export default function TodayPage() {
   const todayData = state.days[state.days.length - 1];
   const [vaultError, setVaultError] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [notifPerm, setNotifPerm] = useState(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
 
   useEffect(() => {
     if (!state.breakActiveUntil) return;
@@ -271,28 +275,47 @@ export default function TodayPage() {
             transition={{ delay: 0.1 }}
             className="bg-forge-surface border border-forge-border rounded-2xl p-6"
           >
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between mb-4 gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm font-semibold text-forge-text-muted uppercase tracking-wider flex items-center gap-2">
                   <Activity size={14} /> Live Activity
                 </h2>
+                {state.privacy.paused && (
+                  <span className="px-2 py-0.5 rounded-md bg-forge-warning/15 text-forge-warning text-[11px] font-semibold">
+                    Tracking Paused
+                  </span>
+                )}
                 {isFakeWork && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-forge-danger/15 text-forge-danger text-[11px] font-semibold">
                     <ShieldAlert size={12} /> Fake Work Detected (XP Paused)
                   </span>
                 )}
               </div>
-              <button
-                onClick={() => dispatch({ type: 'TOGGLE_SIMULATION' })}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer
-                  ${state.simulationActive
-                    ? 'bg-forge-success/15 text-forge-success'
-                    : 'bg-forge-surface-2 text-forge-text-muted hover:text-forge-text'
-                  }`}
-              >
-                {state.simulationActive ? <Pause size={12} /> : <Play size={12} />}
-                {state.simulationActive ? 'Simulating…' : 'Simulate Activity'}
-              </button>
+              <div className="flex items-center gap-2">
+                {notifPerm === 'default' && (
+                  <button
+                    onClick={async () => {
+                      const res = await Notification.requestPermission();
+                      setNotifPerm(res);
+                    }}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-forge-surface-2 text-forge-text-muted hover:text-forge-text text-xs transition cursor-pointer"
+                    title="Enable desktop fatigue nudges"
+                  >
+                    <Bell size={12} /> Enable Alerts
+                  </button>
+                )}
+                <button
+                  onClick={() => dispatch({ type: 'TOGGLE_SIMULATION' })}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer
+                    ${state.simulationActive
+                      ? 'bg-forge-success/15 text-forge-success'
+                      : 'bg-forge-surface-2 text-forge-text-muted hover:text-forge-text'
+                    }`}
+                >
+                  {state.simulationActive ? <Pause size={12} /> : <Play size={12} />}
+                  {state.simulationActive ? 'Simulating…' : 'Simulate Activity'}
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-4">
@@ -488,7 +511,7 @@ export default function TodayPage() {
                 <Swords size={14} className="text-forge-danger" /> Active Boss
               </h2>
               <span className="text-xs text-forge-danger font-semibold">
-                {boss.currentHP}/{boss.maxHP} HP
+                {boss.defeated ? 'Defeated 🎉' : `${boss.currentHP}/${boss.maxHP} HP left`}
               </span>
             </div>
             <p className="text-sm font-semibold mb-2 truncate">{boss.name}</p>

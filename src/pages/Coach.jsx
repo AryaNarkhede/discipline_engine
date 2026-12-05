@@ -51,9 +51,27 @@ export default function CoachPage() {
   const [showKeyInput, setShowKeyInput] = useState(false);
   const [review, setReview] = useState(() => ({ ...WEEKLY_REVIEW, peakWindow: '9:30 AM – 11:30 AM', bullets: [], source: 'default' }));
   const [reviewLoading, setReviewLoading] = useState(false);
+  const [customReviewSet, setCustomReviewSet] = useState(false);
   const chatEndRef = useRef(null);
 
   const summary = useMemo(() => buildCoachSummary(state), [state]);
+
+  useEffect(() => {
+    if (!customReviewSet && state.coachInsights?.length > 0) {
+      const latest = state.coachInsights[0];
+      setReview({
+        wentWell: `Tracked avg Focus Score: ${latest.avg_focus_score}/100 (${latest.date}).`,
+        patternFound:
+          latest.fatigue_window && latest.fatigue_window !== 'None detected'
+            ? `Fatigue detected at ${latest.fatigue_window}: ${latest.summary_text}`
+            : latest.summary_text,
+        experiment: latest.experiment_suggestion,
+        peakWindow: '9:30 AM – 11:30 AM',
+        bullets: [],
+        source: 'track-c',
+      });
+    }
+  }, [state.coachInsights, customReviewSet]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -64,6 +82,7 @@ export default function CoachPage() {
     try {
       const result = await generateCoachReview(summary, llmKey);
       setReview(result);
+      setCustomReviewSet(true);
     } finally {
       setReviewLoading(false);
     }
@@ -97,7 +116,7 @@ export default function CoachPage() {
     : 'Smart Local Coach';
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-[calc(100vh-120px)]">
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:h-[calc(100vh-120px)]">
       {/* Chat */}
       <div className="lg:col-span-2 flex flex-col bg-forge-surface border border-forge-border rounded-2xl overflow-hidden">
         {/* Chat header */}

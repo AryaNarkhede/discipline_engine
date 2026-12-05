@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Shield, Eye, EyeOff, Pause, Play, X, Plus, Lock } from 'lucide-react';
 import { useStore } from '../lib/store';
+import { buildCoachSummary } from '../lib/coach';
 
 function Toggle({ label, enabled, onToggle }) {
   return (
@@ -33,18 +34,8 @@ export default function PrivacyPage() {
     { key: 'trackDistraction', label: 'Distraction (social media, entertainment)' },
   ];
 
-  // Build summary of what coach sees
-  const todayData = state.days[state.days.length - 1];
-  const coachSummary = {
-    'Total active minutes': todayData?.totalMinutes ?? 0,
-    'Focus minutes': todayData?.focusMinutes ?? 0,
-    'Context switches': todayData?.contextSwitches ?? 0,
-    'Focus score': todayData?.focusScore ?? 0,
-    'Category breakdown': Object.entries(todayData?.categoryMinutes ?? {})
-      .map(([k, v]) => `${k}: ${v}m`)
-      .join(', '),
-    'Session count': todayData?.blocks?.length ?? 0,
-  };
+  // Build the exact privacy-safe payload sent to the LLM Coach
+  const coachSummary = useMemo(() => buildCoachSummary(state), [state]);
 
   return (
     <div className="space-y-6">
@@ -168,20 +159,9 @@ export default function PrivacyPage() {
           The AI coach only receives aggregated summaries — never raw app names, URLs, or content.
           Here's exactly what gets sent:
         </p>
-        <div className="bg-forge-bg/80 rounded-xl p-4 font-mono text-xs space-y-1 border border-forge-border">
-          <p className="text-forge-accent-light mb-2">{'{'}</p>
-          {Object.entries(coachSummary).map(([key, value]) => (
-            <p key={key} className="pl-4">
-              <span className="text-forge-accent-light">"{key}"</span>
-              <span className="text-forge-text-muted">: </span>
-              <span className="text-forge-success">
-                {typeof value === 'string' ? `"${value}"` : value}
-              </span>
-              <span className="text-forge-text-muted">,</span>
-            </p>
-          ))}
-          <p className="text-forge-accent-light">{'}'}</p>
-        </div>
+        <pre className="bg-forge-bg/80 rounded-xl p-4 font-mono text-xs text-forge-success border border-forge-border overflow-x-auto max-h-80">
+          {JSON.stringify(coachSummary, null, 2)}
+        </pre>
       </motion.div>
     </div>
   );

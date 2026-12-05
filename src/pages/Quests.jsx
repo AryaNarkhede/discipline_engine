@@ -107,56 +107,58 @@ export default function QuestsPage() {
           <h1 className="text-xl font-bold">Daily Quests</h1>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {quests.daily.map((q, i) => (
+          {(quests?.daily || []).map((q, i) => (
             <QuestCard key={q.id} quest={q} index={i} />
           ))}
         </div>
       </section>
 
       {/* Weekly Quest */}
-      <section>
-        <div className="flex items-center gap-2 mb-4">
-          <Crown size={20} className="text-forge-warning" />
-          <h1 className="text-xl font-bold">Weekly Quest</h1>
-        </div>
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-forge-surface border border-forge-border rounded-2xl p-6"
-        >
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-12 h-12 rounded-xl bg-forge-warning/15 flex items-center justify-center">
-              <Trophy size={24} className="text-forge-warning" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-lg">{quests.weekly.title}</h3>
-              <p className="text-sm text-forge-text-muted">{quests.weekly.description}</p>
-            </div>
+      {quests?.weekly && (
+        <section>
+          <div className="flex items-center gap-2 mb-4">
+            <Crown size={20} className="text-forge-warning" />
+            <h1 className="text-xl font-bold">Weekly Quest</h1>
           </div>
-          <div className="mt-4">
-            <div className="flex justify-between text-xs text-forge-text-muted mb-1">
-              <span>Progress</span>
-              <span>{quests.weekly.progress}%</span>
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-forge-surface border border-forge-border rounded-2xl p-6"
+          >
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-12 h-12 rounded-xl bg-forge-warning/15 flex items-center justify-center">
+                <Trophy size={24} className="text-forge-warning" />
+              </div>
+              <div>
+                <h3 className="font-semibold text-lg">{quests.weekly.title}</h3>
+                <p className="text-sm text-forge-text-muted">{quests.weekly.description}</p>
+              </div>
             </div>
-            <div className="h-3 bg-forge-bg rounded-full overflow-hidden">
-              <motion.div
-                className="h-full rounded-full bg-gradient-to-r from-forge-warning to-yellow-500"
-                initial={{ width: 0 }}
-                animate={{ width: `${quests.weekly.progress}%` }}
-                transition={{ duration: 1.2, ease: 'easeOut' }}
-              />
+            <div className="mt-4">
+              <div className="flex justify-between text-xs text-forge-text-muted mb-1">
+                <span>Progress</span>
+                <span>{quests.weekly.progress}%</span>
+              </div>
+              <div className="h-3 bg-forge-bg rounded-full overflow-hidden">
+                <motion.div
+                  className="h-full rounded-full bg-gradient-to-r from-forge-warning to-yellow-500"
+                  initial={{ width: 0 }}
+                  animate={{ width: `${quests.weekly.progress}%` }}
+                  transition={{ duration: 1.2, ease: 'easeOut' }}
+                />
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-3 mt-3 text-sm text-forge-text-muted">
-            <span className="flex items-center gap-1">
-              <Zap size={14} className="text-yellow-400" /> {quests.weekly.xpReward} XP
-            </span>
-            <span className="flex items-center gap-1">
-              ✨ {quests.weekly.sparksReward} Sparks
-            </span>
-          </div>
-        </motion.div>
-      </section>
+            <div className="flex items-center gap-3 mt-3 text-sm text-forge-text-muted">
+              <span className="flex items-center gap-1">
+                <Zap size={14} className="text-yellow-400" /> {quests.weekly.xpReward} XP
+              </span>
+              <span className="flex items-center gap-1">
+                ✨ {quests.weekly.sparksReward} Sparks
+              </span>
+            </div>
+          </motion.div>
+        </section>
+      )}
 
       {/* Boss Fight */}
       <section>
@@ -189,7 +191,7 @@ export default function QuestsPage() {
                 </motion.div>
                 <h3 className="text-2xl font-bold text-forge-success mb-1">Boss Defeated! 🎉</h3>
                 <p className="text-forge-text-muted">You conquered "{boss.name}"</p>
-                <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-forge-success/15 text-forge-success rounded-xl text-sm font-medium">
+                <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-forge-success/15 text-forge-success rounded-xl text-sm font-medium mb-6">
                   <Shield size={14} /> Boss Slayer Badge Earned
                 </div>
               </div>
@@ -226,36 +228,36 @@ export default function QuestsPage() {
                     />
                   </div>
                 </div>
-
-                {/* Spawn new Deadline Boss */}
-                <form onSubmit={handleSpawnBoss} className="flex flex-wrap gap-2">
-                  <input
-                    type="text"
-                    value={bossNameInput}
-                    onChange={(e) => setBossNameInput(e.target.value)}
-                    placeholder="New deadline boss (e.g. OS Lab Submission)…"
-                    className="flex-1 min-w-[200px] bg-forge-bg border border-forge-border rounded-xl px-4 py-2 text-sm text-forge-text placeholder:text-forge-text-muted/50 focus:outline-none focus:border-forge-accent"
-                  />
-                  <input
-                    type="number"
-                    min={25}
-                    max={1200}
-                    step={25}
-                    value={bossTargetMins}
-                    onChange={(e) => setBossTargetMins(e.target.value)}
-                    title="Target deep-work minutes (Boss HP)"
-                    className="w-24 bg-forge-bg border border-forge-border rounded-xl px-3 py-2 text-sm text-forge-text focus:outline-none focus:border-forge-accent"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!bossNameInput.trim() || spawning}
-                    className="px-4 py-2 rounded-xl bg-forge-danger/15 text-forge-danger text-sm font-medium hover:bg-forge-danger/25 transition cursor-pointer disabled:opacity-40"
-                  >
-                    {spawning ? 'Spawning…' : 'Spawn Boss'}
-                  </button>
-                </form>
               </>
             )}
+
+            {/* Spawn new Deadline Boss (always available) */}
+            <form onSubmit={handleSpawnBoss} className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={bossNameInput}
+                onChange={(e) => setBossNameInput(e.target.value)}
+                placeholder="New deadline boss (e.g. OS Lab Submission)…"
+                className="flex-1 min-w-[200px] bg-forge-bg border border-forge-border rounded-xl px-4 py-2 text-sm text-forge-text placeholder:text-forge-text-muted/50 focus:outline-none focus:border-forge-accent"
+              />
+              <input
+                type="number"
+                min={25}
+                max={1200}
+                step={25}
+                value={bossTargetMins}
+                onChange={(e) => setBossTargetMins(e.target.value)}
+                title="Target deep-work minutes (Boss HP)"
+                className="w-24 bg-forge-bg border border-forge-border rounded-xl px-3 py-2 text-sm text-forge-text focus:outline-none focus:border-forge-accent"
+              />
+              <button
+                type="submit"
+                disabled={!bossNameInput.trim() || spawning}
+                className="px-4 py-2 rounded-xl bg-forge-danger/15 text-forge-danger text-sm font-medium hover:bg-forge-danger/25 transition cursor-pointer disabled:opacity-40"
+              >
+                {spawning ? 'Spawning…' : 'Spawn Boss'}
+              </button>
+            </form>
           </div>
         </motion.div>
       </section>

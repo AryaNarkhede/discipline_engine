@@ -16,7 +16,8 @@ function CustomTooltip({ active, payload, label }) {
       <p className="font-semibold text-forge-text mb-1">{label}</p>
       {payload.map((p, i) => (
         <p key={i} style={{ color: p.color || p.fill }}>
-          {p.name}: {Math.round(p.value)} min
+          {p.name}: {Math.round(p.value)}
+          {p.name === 'Focus Score' ? ' / 100' : ' min'}
         </p>
       ))}
     </div>

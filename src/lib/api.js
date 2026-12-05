@@ -151,6 +151,10 @@ export async function fetchCoachInsights() {
   return apiFetch('/api/v1/insights/coach');
 }
 
+export async function runBackendWorker() {
+  return apiFetch('/api/v1/worker/run', { method: 'POST' });
+}
+
 /* ── Track B Local Core Bridge (optional, fails gracefully if not running) ── */
 export async function probeLocalCore() {
   const controller = new AbortController();
@@ -174,6 +178,24 @@ export async function notifyLocalCoreBreak(minutes, breakActiveUntil) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ minutes, break_active_until: breakActiveUntil }),
+      signal: controller.signal,
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function syncLocalCoreRules({ blocklist, paused }) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 800);
+  try {
+    await fetch(`${LOCAL_CORE_BASE}/rules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocklist, paused }),
       signal: controller.signal,
     });
     return true;

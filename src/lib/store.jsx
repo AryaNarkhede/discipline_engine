@@ -17,9 +17,39 @@ import {
   probeLocalCore,
   registerUser,
   setAuthToken,
+  syncLocalCoreRules,
 } from './api';
 
 const STORAGE_KEY = 'discipline_engine_state';
+
+const CATEGORY_ICONS = {
+  'Deep work': '💻',
+  Communication: '💬',
+  Learning: '📚',
+  Distraction: '📱',
+  Uncategorized: '🧩',
+};
+
+function mapSessionsToBlocksByDate(sessions = []) {
+  const byDate = {};
+  sessions.forEach((s) => {
+    const dt = new Date(s.start_time);
+    const isoDate = Number.isNaN(dt.getTime()) ? null : dt.toISOString().split('T')[0];
+    if (!isoDate) return;
+    if (!byDate[isoDate]) byDate[isoDate] = [];
+    byDate[isoDate].push({
+      app: s.is_fake_work ? `${s.primary_category} (Idle/Fake Work)` : s.primary_category,
+      icon: CATEGORY_ICONS[s.primary_category] || '🧩',
+      category: s.primary_category === 'Uncategorized' ? 'Communication' : s.primary_category,
+      startHour: dt.getHours(),
+      startMinute: dt.getMinutes(),
+      duration: Math.max(1, Math.round(s.active_mins || 1)),
+      focusScore: s.focus_score,
+      isFakeWork: Boolean(s.is_fake_work),
+    });
+  });
+  return byDate;
+}
 
 function mapBackendQuest(q) {
   return {
@@ -67,15 +97,15 @@ function getInitialState() {
       return {
         guiltFreeVaultMins: 15,
         breakActiveUntil: null,
-        backendOnline: false,
-        localCoreOnline: false,
-        user: null,
         liveHud: null,
         coachInsights: [],
         squad: null,
-        authModalOpen: false,
         ...parsed,
-        // Always reset transient flags on reload
+        // Always reset transient/session-connection flags on reload
+        backendOnline: false,
+        localCoreOnline: false,
+        user: null,
+        authModalOpen: false,
         coachLoading: false,
         rewardModal: null,
         xpAnimations: [],
@@ -175,12 +205,13 @@ function reducer(state, action) {
 
     case 'HYDRATE_BACKEND': {
       const { summary, live, squad, insights } = action.payload;
-      const fallbackDays = state.days;
+      const blocksByDate = mapSessionsToBlocksByDate(live?.recent_sessions || []);
       const days =
         summary?.days?.length > 0
-          ? summary.days.map((d, idx) => ({
+          ? summary.days.map((d) => ({
               ...d,
-              blocks: fallbackDays[idx]?.blocks || [],
+              dayOfWeek: new Date(`${d.date}T12:00:00`).getDay(),
+              blocks: blocksByDate[d.date] || [],
             }))
           : state.days;
 
@@ -210,9 +241,17 @@ function reducer(state, action) {
       };
     }
 
-    case 'UPDATE_LIVE_HUD':
+    case 'UPDATE_LIVE_HUD': {
+      const blocksByDate = mapSessionsToBlocksByDate(action.payload?.recent_sessions || []);
+      const updatedDays =
+        Object.keys(blocksByDate).length > 0
+          ? state.days.map((d) =>
+              blocksByDate[d.date] ? { ...d, blocks: blocksByDate[d.date] } : d
+            )
+          : state.days;
       return {
         ...state,
+        days: updatedDays,
         liveHud: action.payload,
         ...(action.payload?.profile
           ? {
@@ -228,6 +267,7 @@ function reducer(state, action) {
           : {}),
         ...(action.payload?.active_boss ? { boss: mapBackendBoss(action.payload.active_boss) } : {}),
       };
+    }
 
     case 'UPDATE_LOCAL_CORE_LIVE': {
       const lc = action.payload;
@@ -253,12 +293,16 @@ function reducer(state, action) {
 
     case 'SET_CURRENT_APP': {
       const nextApp = action.payload;
+      const breakActive =
+        Boolean(state.breakActiveUntil) && new Date(state.breakActiveUntil).getTime() > Date.now();
       const isDistraction = nextApp.category === 'Distraction';
       const prevSwitches = state.days[state.days.length - 1]?.contextSwitches ?? 0;
-      const nextFlow = isDistraction
-        ? Math.max(25, (state.liveHud?.flow_integrity ?? 85) - 8)
-        : Math.min(100, (state.liveHud?.flow_integrity ?? 85) + 2);
-      const fatigueFlagged = nextFlow < 45;
+      const nextFlow = breakActive
+        ? state.liveHud?.flow_integrity ?? 85
+        : isDistraction
+          ? Math.max(25, (state.liveHud?.flow_integrity ?? 85) - 8)
+          : Math.min(100, (state.liveHud?.flow_integrity ?? 85) + 2);
+      const fatigueFlagged = !breakActive && nextFlow < 45;
       return {
         ...state,
         currentApp: nextApp,
@@ -323,19 +367,53 @@ function reducer(state, action) {
       const newTotalXP = state.totalXP + xpEarned;
       const newLevelInfo = levelFromTotalXP(newTotalXP);
       const leveledUp = newLevelInfo.level > state.level;
-      const newBossHP = Math.max(0, state.boss.currentHP - sessionMinutes);
+      const newBossHP = state.boss ? Math.max(0, state.boss.currentHP - sessionMinutes) : 0;
+
+      const nowDt = new Date();
+      const updatedDays = state.days.map((d, idx) => {
+        if (idx !== state.days.length - 1) return d;
+        const catMins = {
+          ...(d.categoryMinutes || {}),
+          'Deep work': (d.categoryMinutes?.['Deep work'] || 0) + sessionMinutes,
+        };
+        return {
+          ...d,
+          categoryMinutes: catMins,
+          totalMinutes: (d.totalMinutes || 0) + sessionMinutes,
+          focusMinutes: (d.focusMinutes || 0) + sessionMinutes,
+          xpEarned: (d.xpEarned || 0) + xpEarned,
+          blocks: [
+            ...(d.blocks || []),
+            {
+              app: 'Focus Session',
+              icon: '🎯',
+              category: 'Deep work',
+              startHour: nowDt.getHours(),
+              startMinute: nowDt.getMinutes(),
+              duration: sessionMinutes,
+            },
+          ],
+        };
+      });
+      const updatedToday = updatedDays[updatedDays.length - 1];
+      const nextQuests = state.user ? state.quests : generateQuests(updatedToday);
+
       return {
         ...state,
         focusSession: null,
+        days: updatedDays,
+        quests: nextQuests,
         totalXP: newTotalXP,
         ...newLevelInfo,
         sparks: state.sparks + Math.floor(xpEarned / 10),
         guiltFreeVaultMins: (state.guiltFreeVaultMins ?? 0) + 5,
-        boss: {
-          ...state.boss,
-          currentHP: newBossHP,
-          defeated: newBossHP <= 0,
-        },
+        boss: state.boss
+          ? {
+              ...state.boss,
+              currentHP: newBossHP,
+              defeated: newBossHP <= 0,
+            }
+          : null,
         rewardModal: {
           xpEarned,
           multipliers: {
@@ -490,11 +568,20 @@ export function StoreProvider({ children }) {
     return () => clearInterval(interval);
   }, [state.backendOnline, state.user]);
 
-  // Persist to localStorage (debounced)
+  // Persist to localStorage (debounced, omitting transient/session flags)
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
-        const { xpAnimations, rewardModal, coachLoading, authModalOpen, ...rest } = state;
+        const {
+          xpAnimations,
+          rewardModal,
+          coachLoading,
+          authModalOpen,
+          backendOnline,
+          localCoreOnline,
+          user,
+          ...rest
+        } = state;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(rest));
       } catch {
         // ignore
@@ -503,10 +590,40 @@ export function StoreProvider({ children }) {
     return () => clearTimeout(timer);
   }, [state]);
 
+  // Sync privacy/blocklist rules to Track B Local Core (best-effort)
+  useEffect(() => {
+    if (!state.localCoreOnline) return;
+    syncLocalCoreRules({
+      blocklist: state.privacy.blocklist,
+      paused: state.privacy.paused,
+    });
+  }, [state.localCoreOnline, state.privacy.blocklist, state.privacy.paused]);
+
+  // Predictive Fatigue Web Notification on false -> true edge
+  const prevFatigueRef = useRef(false);
+  useEffect(() => {
+    const flagged = Boolean(state.liveHud?.fatigue_flagged);
+    if (
+      flagged &&
+      !prevFatigueRef.current &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      new Notification('Discipline Engine — Predictive Fatigue Nudge', {
+        body:
+          state.liveHud?.fatigue_alert ||
+          'Focus velocity dropped. Cash in 10m from your Guilt-Free Vault before doomscrolling starts.',
+      });
+    }
+    prevFatigueRef.current = flagged;
+  }, [state.liveHud?.fatigue_flagged, state.liveHud?.fatigue_alert]);
+
   // Activity simulation (and optional Track C telemetry push)
   useEffect(() => {
-    if (!state.simulationActive) return;
+    if (!state.simulationActive || state.privacy.paused) return;
     const interval = setInterval(async () => {
+      if (stateRef.current.privacy.paused) return;
       const apps = APPS;
       const current = stateRef.current.currentApp;
       let next;
