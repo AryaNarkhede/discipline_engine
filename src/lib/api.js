@@ -160,7 +160,7 @@ export async function probeLocalCore() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 800);
   try {
-    const res = await fetch(`${LOCAL_CORE_BASE}/stats/live`, { signal: controller.signal });
+    const res = await fetch(`${LOCAL_CORE_BASE}/stats/live?include_today=true`, { signal: controller.signal, cache: 'no-store' });
     if (!res.ok) return null;
     return await res.json();
   } catch {

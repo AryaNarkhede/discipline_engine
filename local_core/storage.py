@@ -125,6 +125,9 @@ class LocalCoreStorage:
                 """
             )
             self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_buffer_ts ON telemetry_buffer(timestamp)"
+            )
+            self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS kv_state (
                     key TEXT PRIMARY KEY,
@@ -210,7 +213,6 @@ class LocalCoreStorage:
 
             accepted = 0
             duplicates = 0
-            latest_event: dict[str, Any] | None = None
 
             for raw in events:
                 event_id = str(raw["event_id"])
@@ -267,7 +269,7 @@ class LocalCoreStorage:
                     ),
                 )
                 accepted += 1
-                latest_event = {
+                self._update_live_projections_locked({
                     "app_name": app_name,
                     "domain": domain,
                     "category": category,
@@ -277,10 +279,7 @@ class LocalCoreStorage:
                     "input_cadence_score": cadence,
                     "tab_switches": tab_switches,
                     "timestamp": ts_iso,
-                }
-
-            if latest_event is not None:
-                self._update_live_projections_locked(latest_event)
+                })
 
             self._conn.commit()
             return accepted, duplicates
@@ -367,7 +366,29 @@ class LocalCoreStorage:
             fatigue_alert=fatigue_alert,
         )
 
-    def get_live_stats(self) -> dict[str, Any]:
+    def _today_activity_locked(self) -> dict[str, Any]:
+        midnight = datetime.combine(datetime.now().date(), datetime.min.time())
+        bounds = tuple(dt.astimezone(timezone.utc).isoformat() for dt in (midnight, midnight + timedelta(days=1)))
+        rows = self._conn.execute(
+            """SELECT cloud_category, duration_sec - idle_sec AS active_sec, tab_switches
+               FROM telemetry_buffer WHERE timestamp >= ? AND timestamp < ? ORDER BY timestamp""",
+            bounds,
+        )
+        seconds: dict[str, int] = {}
+        blocks = []
+        switches = 0
+        for row in rows:
+            category, active, count = row
+            switches += count
+            seconds[category] = seconds.get(category, 0) + active
+            if active:
+                if blocks and blocks[-1]["category"] == category:
+                    blocks[-1]["seconds"] += active
+                else:
+                    blocks.append({"category": category, "seconds": active})
+        return {"category_seconds": seconds, "blocks": blocks, "context_switches": switches}
+
+    def get_live_stats(self, *, include_today: bool = False) -> dict[str, Any]:
         """Return live HUD metrics compatible with both Track A and Track D."""
         with self._lock:
             self._expire_break_if_needed()
@@ -379,6 +400,8 @@ class LocalCoreStorage:
                 "SELECT COUNT(*) FROM telemetry_buffer WHERE synced = 1"
             ).fetchone()[0]
             return {
+                **({"today": self._today_activity_locked()} if include_today else {}),
+                "last_event_at": self._conn.execute("SELECT MAX(timestamp) FROM telemetry_buffer").fetchone()[0],
                 "focus_score": metrics.focus_score,
                 "flow_integrity": metrics.flow_integrity,
                 "guilt_free_vault_mins": int(self._get_kv("guilt_free_vault_mins", 0)),

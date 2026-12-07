@@ -188,8 +188,8 @@ def create_app(
         }
 
     @application.get("/stats/live", tags=["Telemetry"])
-    def get_live_stats() -> dict[str, Any]:
-        return store.get_live_stats()
+    def get_live_stats(include_today: bool = False) -> dict[str, Any]:
+        return store.get_live_stats(include_today=include_today)
 
     @application.get("/rules", tags=["Rules"])
     def get_rules() -> dict[str, Any]:

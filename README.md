@@ -17,6 +17,16 @@ npm run dev
 
 Open [http://localhost:5173](http://localhost:5173) in your browser.
 
+For real Windows activity, run the recorder in a second PowerShell terminal from the repository root.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r local_core/requirements.txt
+.\.venv\Scripts\python -m local_core.run --no-sync
+```
+
+On **Today**, **Recorded activity** shows the saved sample count and latest event time. The recorder normally saves a sample about every 15 seconds or when the foreground app changes. The dashboard checks every five seconds. Leave **Simulate Activity** off to see device readings. The recorder stores samples locally with this command. Account history and gamification use the cloud backend when signed in.
+
 ## Screens
 
 | Screen | Description |

@@ -80,7 +80,9 @@ export default function InsightsPage() {
       <div className="flex items-center gap-2 mb-2">
         <BarChart3 size={20} className="text-forge-accent-light" />
         <h1 className="text-xl font-bold">Insights</h1>
-        <span className="text-xs text-forge-text-muted ml-2">Last 14 days</span>
+        <span className="text-xs text-forge-text-muted ml-2">
+          Last 14 days · {state.user ? 'Account history' : 'Dashboard preview'}
+        </span>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

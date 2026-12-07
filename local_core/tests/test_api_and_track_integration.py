@@ -136,6 +136,27 @@ def test_track_a_and_track_d_http_contracts():
     storage.close()
 
 
+def test_dashboard_counts_saved_samples_once_and_credits_the_whole_batch():
+    storage = LocalCoreStorage(":memory:")
+    with TestClient(create_app(storage=storage)) as client:
+        assert client.get("/stats/live").json()["last_event_at"] is None
+        events = [
+            {"event_id": str(uuid.uuid4()), "category": "deep_work", "app_name": "code.exe",
+             "duration_sec": 760, "idle_sec": 10, "tab_switches": 1}
+            for _ in range(2)
+        ]
+        assert client.post("/events/batch", json={"events": events}).json()["accepted"] == 2
+        assert client.post("/events/batch", json={"events": events}).json()["duplicates_skipped"] == 2
+        live = client.get("/stats/live?include_today=true").json()
+        assert live["pending_sync_count"] == 2
+        assert live["last_event_at"]
+        assert live["guilt_free_vault_mins"] == 5
+        assert live["today"]["category_seconds"] == {"Deep work": 1500}
+        assert live["today"]["context_switches"] == 2
+        assert live["today"]["blocks"] == [{"category": "Deep work", "seconds": 1500}]
+    storage.close()
+
+
 def test_end_to_end_sync_with_track_c_and_offline_resilience(track_c_client: TestClient):
     # 1. Register Track B user in Track C
     reg = track_c_client.post(

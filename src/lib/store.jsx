@@ -1,6 +1,6 @@
 import { createContext, useContext, useReducer, useEffect, useCallback, useRef } from 'react';
 import { generateMockData, generateQuests, APPS, SQUAD_MEMBERS } from './mockData';
-import { calcXP, focusMultiplier, levelFromTotalXP } from './gamification';
+import { calcXP, focusMultiplier, focusScore, levelFromTotalXP } from './gamification';
 import {
   activateVaultBreak,
   checkBackendHealth,
@@ -271,24 +271,8 @@ function reducer(state, action) {
 
     case 'UPDATE_LOCAL_CORE_LIVE': {
       const lc = action.payload;
-      if (!lc) return state;
-      return {
-        ...state,
-        localCoreOnline: true,
-        currentApp: lc.current_app
-          ? {
-              name: lc.current_app,
-              category: lc.category || state.currentApp.category,
-              icon: lc.icon || '💻',
-            }
-          : state.currentApp,
-        liveHud: {
-          ...(state.liveHud || {}),
-          focus_score: lc.focus_score ?? state.liveHud?.focus_score ?? 0,
-          flow_integrity: lc.flow_integrity ?? state.liveHud?.flow_integrity ?? 100,
-          is_fake_work: lc.is_fake_work ?? state.liveHud?.is_fake_work ?? false,
-        },
-      };
+      if (!lc && !state.localCoreOnline) return state;
+      return { ...state, localCoreOnline: Boolean(lc), localSnapshot: lc };
     }
 
     case 'SET_CURRENT_APP': {
@@ -296,7 +280,16 @@ function reducer(state, action) {
       const breakActive =
         Boolean(state.breakActiveUntil) && new Date(state.breakActiveUntil).getTime() > Date.now();
       const isDistraction = nextApp.category === 'Distraction';
-      const prevSwitches = state.days[state.days.length - 1]?.contextSwitches ?? 0;
+      const today = state.days[state.days.length - 1];
+      const now = new Date();
+      const category = nextApp.category;
+      const blocks = [...today.blocks, {
+        app: nextApp.name, category, icon: nextApp.icon, duration: 1,
+        startHour: now.getHours(), startMinute: now.getMinutes(),
+      }];
+      const totalMinutes = today.totalMinutes + 1;
+      const contextSwitches = today.contextSwitches + 1;
+      const score = focusScore(totalMinutes / blocks.length, contextSwitches, totalMinutes);
       const nextFlow = breakActive
         ? state.liveHud?.flow_integrity ?? 85
         : isDistraction
@@ -309,6 +302,7 @@ function reducer(state, action) {
         liveHud: {
           ...(state.liveHud || {}),
           flow_integrity: nextFlow,
+          focus_score: score,
           fatigue_flagged: fatigueFlagged,
           fatigue_alert: fatigueFlagged
             ? 'Context-switching spiked. Cash in 10m from your Guilt-Free Vault before doomscrolling hits.'
@@ -316,7 +310,11 @@ function reducer(state, action) {
         },
         days: state.days.map((d, idx) =>
           idx === state.days.length - 1
-            ? { ...d, contextSwitches: prevSwitches + 1 }
+            ? {
+                ...d, blocks, totalMinutes, contextSwitches, focusScore: score,
+                focusMinutes: d.focusMinutes + Number(category === 'Deep work' || category === 'Learning'),
+                categoryMinutes: { ...d.categoryMinutes, [category]: (d.categoryMinutes[category] ?? 0) + 1 },
+              }
             : d
         ),
       };
@@ -524,18 +522,9 @@ export function StoreProvider({ children }) {
   useEffect(() => {
     let cancelled = false;
     async function init() {
-      const [backendOnline, localLive] = await Promise.all([
-        checkBackendHealth(),
-        probeLocalCore(),
-      ]);
+      const backendOnline = await checkBackendHealth();
       if (cancelled) return;
-      dispatch({
-        type: 'SET_CONNECTION_STATUS',
-        payload: { backendOnline, localCoreOnline: Boolean(localLive) },
-      });
-      if (localLive) {
-        dispatch({ type: 'UPDATE_LOCAL_CORE_LIVE', payload: localLive });
-      }
+      dispatch({ type: 'SET_CONNECTION_STATUS', payload: { backendOnline } });
       if (backendOnline && getAuthToken()) {
         try {
           const user = await fetchMe();
@@ -554,18 +543,42 @@ export function StoreProvider({ children }) {
     };
   }, [syncFromBackend]);
 
-  // Poll live HUD from Track C & Track B every 10s when connected
+  // Local recording is available without signing in and can start after page load.
+  useEffect(() => {
+    let cancelled = false;
+    let timer;
+    async function poll() {
+      const snapshot = await probeLocalCore();
+      if (cancelled) return;
+      dispatch({ type: 'UPDATE_LOCAL_CORE_LIVE', payload: snapshot });
+      timer = setTimeout(poll, 5000);
+    }
+    poll();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, []);
+
   useEffect(() => {
     if (!state.backendOnline || !state.user) return;
-    const interval = setInterval(async () => {
+    let cancelled = false;
+    let timer;
+    async function refresh() {
       try {
-        const live = await fetchLiveHud();
-        dispatch({ type: 'UPDATE_LIVE_HUD', payload: live });
+        const [summary, live] = await Promise.all([fetchDashboardSummary(), fetchLiveHud()]);
+        if (!cancelled) dispatch({ type: 'HYDRATE_BACKEND', payload: { summary, live } });
       } catch {
-        // ignore transient errors
+        // Keep the last successful account summary while the service reconnects.
+      } finally {
+        if (!cancelled) timer = setTimeout(refresh, 10000);
       }
-    }, 10000);
-    return () => clearInterval(interval);
+    }
+    timer = setTimeout(refresh, 10000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [state.backendOnline, state.user]);
 
   // Persist to localStorage (debounced, omitting transient/session flags)
@@ -579,6 +592,7 @@ export function StoreProvider({ children }) {
           authModalOpen,
           backendOnline,
           localCoreOnline,
+          localSnapshot,
           user,
           ...rest
         } = state;
@@ -619,10 +633,10 @@ export function StoreProvider({ children }) {
     prevFatigueRef.current = flagged;
   }, [state.liveHud?.fatigue_flagged, state.liveHud?.fatigue_alert]);
 
-  // Activity simulation (and optional Track C telemetry push)
+  // Keep simulated samples in the dashboard preview.
   useEffect(() => {
     if (!state.simulationActive || state.privacy.paused) return;
-    const interval = setInterval(async () => {
+    const interval = setInterval(() => {
       if (stateRef.current.privacy.paused) return;
       const apps = APPS;
       const current = stateRef.current.currentApp;
@@ -633,30 +647,9 @@ export function StoreProvider({ children }) {
       dispatch({ type: 'SET_CURRENT_APP', payload: next });
       dispatch({ type: 'TICK_ACTIVITY_TIMER' });
 
-      // If connected to Track C, push real sanitized telemetry every 3rd tick
-      if (stateRef.current.backendOnline && stateRef.current.user && stateRef.current.activityTimer % 3 === 0) {
-        try {
-          await ingestTelemetryBatch([
-            {
-              source: 'os_agent',
-              app_name: next.name,
-              category: next.category,
-              duration_sec: 120,
-              idle_sec: 5,
-              input_cadence_score: next.category === 'Distraction' ? 0.45 : 0.85,
-              tab_switches: next.category === 'Distraction' ? 6 : 1,
-              intentional: next.category === 'Deep work',
-            },
-          ]);
-          const live = await fetchLiveHud();
-          dispatch({ type: 'UPDATE_LIVE_HUD', payload: live });
-        } catch {
-          // ignore if offline
-        }
-      }
     }, 3000);
     return () => clearInterval(interval);
-  }, [state.simulationActive]);
+  }, [state.simulationActive, state.privacy.paused]);
 
   // Focus session timer
   useEffect(() => {
@@ -664,7 +657,7 @@ export function StoreProvider({ children }) {
     if (state.focusSession.remaining <= 0) {
       const finish = async () => {
         dispatch({ type: 'END_FOCUS_SESSION' });
-        if (stateRef.current.backendOnline && stateRef.current.user) {
+        if (!state.focusSession.demoMode && stateRef.current.backendOnline && stateRef.current.user) {
           try {
             await ingestTelemetryBatch([
               {
